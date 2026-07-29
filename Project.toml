@@ -1,0 +1,13 @@
+name = "DecisionFocusedMAPF"
+uuid = "c42fd311-2b0d-4395-96ac-3320b48e9b02"
+authors = ["Nicolas Corvol <nicolas.corvol@gmail.com> and contributors"]
+version = "1.0.0-DEV"
+
+[compat]
+julia = "1.12.6"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]
