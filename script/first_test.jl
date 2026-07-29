@@ -2,6 +2,7 @@ using Pkg
 Pkg.activate(joinpath(@__DIR__, ".."))
 
 using MultiAgentPathFinding
+using MultiAgentPathFinding: vectorize_weights, replace_weights, dijkstra, reconstruct_path
 using MultiAgentPathFinding:
     Reservation,
     update_reservation!,
@@ -18,6 +19,9 @@ using Random
 using Statistics: mean
 using ProgressMeter: @showprogress
 using Plots
+# `import` et pas `using` : Plots et CairoMakie exportent tous deux plot/savefig.
+# Charger CairoMakie suffit à activer le backend dont `plot_mapf` a besoin.
+using CairoMakie: CairoMakie
 
 # ÉTAPE 1 — Parsing d'une instance
 # `BenchmarkScenario` = (carte, type (even / random), num du scénario, nombre d'agents). 
@@ -510,6 +514,11 @@ function evaluate(model, scens; seed::Int=0)
             coop_gap=gap(sol_coop),
             ind_feasible=is_feasible(sol_ind, mapf),
             ind_gap=gap(sol_ind),
+            θs,
+            sol_dfl,
+            sol_coop,
+            sol_ind,
+            sol_ref,
         )
     end
     return rows
@@ -533,6 +542,28 @@ function report(name, rows)
     println("  conflits DFL restants : ", sum(getfield.(rows, :dfl_conflicts)))
 end
 
-report("Test", evaluate(result.best_model, test_scens))
+test_rows = evaluate(result.best_model, test_scens)
+report("Test", test_rows)
 report("Train", evaluate(result.best_model, train_scens))
+
+# ÉTAPE 10 — Visualisation
+# `plot_mapf` reconstruit l'instance depuis le scénario : on lui passe le
+# BenchmarkScenario et une Solution du MÊME scénario.
+# Passer `video_path="....mp4"` à la place de `time` enregistre l'animation.
+function save_solutions(scen, row, dir; time::Integer=3, video_path=nothing)
+    mkpath(dir)
+    for (label, sol) in (
+        ("optimal", row.sol_ref),
+        ("dfl", row.sol_dfl),
+        ("coop", row.sol_coop),
+        ("dijkstra", row.sol_ind),
+    )
+        fig = plot_mapf(scen, sol; time; video_path=video_path)
+        CairoMakie.save(joinpath(dir, "$(scen.scen_type)-$(scen.type_id)_$label.png"), fig)
+    end
+    return dir
+end
+
+figures = save_solutions(test_scens[1], test_rows[1], joinpath(@__DIR__, "..", "figures"))
+println("\nfigures : ", normpath(figures))
 
