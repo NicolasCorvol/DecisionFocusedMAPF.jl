@@ -2,7 +2,13 @@ using Pkg
 Pkg.activate(joinpath(@__DIR__, ".."))
 
 using MultiAgentPathFinding
-using MultiAgentPathFinding: vectorize_weights, replace_weights, dijkstra, reconstruct_path
+using MultiAgentPathFinding:
+    Reservation,
+    update_reservation!,
+    DijkstraStorage,
+    dijkstra!,
+    TemporalAstarStorage,
+    temporal_astar!
 using Flux
 using InferOpt
 using Graphs: nv, ne, edges, src, dst
@@ -425,7 +431,7 @@ println("\n--- Entraînement ---")
 initial_model = build_model()
 
 # Sanity check : la loss doit être ≥ 0, et ≈ 0 si y est une sortie du maximiseur.
-(; loss) = train_setup(initial_model, 0.01, 5, 0, 1e-4)
+(; loss) = train_setup(initial_model, 0.1, 10, 0, 1e-5)
 θ0 = initial_model(train.x[1])
 y_self = independent_shortest_path(θ0; instance=train.instances[1])
 nb_epochs = 500
@@ -444,4 +450,89 @@ plot!(plt, 1:(nb_epochs + 1), result.val_losses; label="validation", linewidth=2
 plot_path = joinpath(@__DIR__, "..", "losses.png")
 savefig(plt, plot_path)
 println("courbes : ", normpath(plot_path))
+
+# ÉTAPE 8 — Inférence : prioritize planning où chaque agent a son 
+# `cooperative_astar` du package ne convient pas : il lit les poids dans
+# mapf.graph, donc les mêmes pour tous les agents. On refait sa boucle en
+# repondérant le graphe par le θ de l'agent courant.
+#
+# `conflict_price` : le prix payé quand un agent doit passer par une case déjà
+# réservée. Il doit dominer tout détour raisonnable, donc on le prend
+# proportionnel à (nb de sommets) × (coût d'arête max) — ce qui le met
+# automatiquement à l'échelle des coûts appris.
+function prioritized_planning(mapf, θs, order; conflict_factor::Float64=1.0)
+    (; departures, arrivals) = mapf
+    reservation = Reservation()
+    paths = Vector{Vector{Int}}(undef, length(departures))
+    for a in order
+        costs = max.(-θs[a], COST_FLOOR)
+        graph_a = replace_weights(mapf.graph, costs)
+        conflict_price = conflict_factor * nv(graph_a) * maximum(costs)
+        dij = DijkstraStorage(graph_a)
+        astar = TemporalAstarStorage(graph_a)
+        dijkstra!(dij, graph_a, arrivals[a])   # heuristique exacte dans graph_a
+        paths[a] = temporal_astar!(
+            astar,
+            graph_a,
+            departures[a],
+            arrivals[a];
+            reservation,
+            heuristic=dij.dists,
+            conflict_price,
+        )
+        update_reservation!(reservation, paths[a], a, mapf)
+    end
+    return Solution(paths)
+end
+
+# ÉTAPE 9 — Métriques
+# On évalue toujours avec les VRAIS poids (sum_of_costs), pas avec θ : θ n'est
+# qu'un moyen d'orienter les chemins, l'objectif reste le coût réel.
+function evaluate(model, scens; seed::Int=0)
+    rng = MersenneTwister(seed)
+    rows = map(scens) do scen
+        mapf = MAPF(scen)
+        sol_ref = Solution(scen)
+        optimal = sum_of_costs(sol_ref, mapf)
+        order = randperm(rng, length(mapf.departures))
+
+        θs = [model(x) for x in get_xs_from_scen(scen)]
+        sol_dfl = prioritized_planning(mapf, θs, order)
+        sol_coop = cooperative_astar(mapf, order)
+        sol_ind = independent_dijkstra(mapf)
+
+        gap(sol) = (sum_of_costs(sol, mapf) - optimal) / optimal
+        return (;
+            dfl_feasible=is_feasible(sol_dfl, mapf),
+            dfl_gap=gap(sol_dfl),
+            dfl_conflicts=sum_of_conflicts(sol_dfl, mapf),
+            coop_feasible=is_feasible(sol_coop, mapf),
+            coop_gap=gap(sol_coop),
+            ind_feasible=is_feasible(sol_ind, mapf),
+            ind_gap=gap(sol_ind),
+        )
+    end
+    return rows
+end
+
+function report(name, rows)
+    println("\n--- $name ($(length(rows)) instances) ---")
+    for (label, feas, g) in (
+        ("DFL (θ appris)", :dfl_feasible, :dfl_gap),
+        ("Cooperative A*", :coop_feasible, :coop_gap),
+        ("Dijkstra indép.", :ind_feasible, :ind_gap),
+    )
+        f = mean(getfield.(rows, feas))
+        gaps = getfield.(rows, g)
+        println(
+            "  $(rpad(label, 16)) faisable=$(round(100f; digits=1))%  " *
+            "gap moyen=$(round(100 * mean(gaps); digits=2))%  " *
+            "gap max=$(round(100 * maximum(gaps); digits=2))%",
+        )
+    end
+    println("  conflits DFL restants : ", sum(getfield.(rows, :dfl_conflicts)))
+end
+
+report("Test", evaluate(result.best_model, test_scens))
+report("Train", evaluate(result.best_model, train_scens))
 
