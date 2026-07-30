@@ -558,12 +558,22 @@ function save_solutions(scen, row, dir; time::Integer=3, video_path=nothing)
         ("coop", row.sol_coop),
         ("dijkstra", row.sol_ind),
     )
-        fig = plot_mapf(scen, sol; time; video_path=video_path)
+        if isnothing(video_path)
+            fig = plot_mapf(scen, sol; time=time)
+        else
+            video_path_sol = joinpath(dir, "$(scen.scen_type)-$(scen.type_id)_$label.mp4")
+            fig = plot_mapf(scen, sol; video_path=video_path_sol)
+        end
         CairoMakie.save(joinpath(dir, "$(scen.scen_type)-$(scen.type_id)_$label.png"), fig)
     end
     return dir
 end
 
-figures = save_solutions(test_scens[1], test_rows[1], joinpath(@__DIR__, "..", "figures"))
+figures = save_solutions(
+    test_scens[1],
+    test_rows[1],
+    joinpath(@__DIR__, "..", "figures");
+    video_path=joinpath(@__DIR__, "..", "figures"),
+)
 println("\nfigures : ", normpath(figures))
 
