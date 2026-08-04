@@ -1,0 +1,626 @@
+\documentclass{article}
+
+\usepackage{mysetup}
+\usepackage{myarticle}
+\usepackage{mysymbols}
+
+\usepackage[
+	backref=false,
+	backend=biber,
+	giveninits=true,
+	style=authoryear,
+	date=year,
+	uniquename=init,
+	maxbibnames=99,
+	url=false
+]{biblatex} % Bibliography
+
+\addbibresource{references.bib}
+
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{geometry}
+\usepackage{amssymb}
+\usepackage{amsmath} 
+\usepackage{tikz}
+\usepackage{float}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{booktabs}
+\usepackage{colortbl}
+\usepackage{multirow}
+\usetikzlibrary{arrows.meta, positioning}
+\geometry{margin=1in}
+
+\newcommand{\code}[1]{\texttt{#1}}
+
+\begin{document}
+\title{Decision Focused Multi Agent Path Finding (MAPF)}
+\maketitle
+\section{Problem definition}
+
+Mostly defined in the paper \cite{stern2019multiagentpathfindingdefinitionsvariants}.
+
+\subsection{Inputs}
+
+A MAPF instance consists of:
+\begin{itemize}
+    \item A graph $G=(V,E)$
+    \item A set of agents with, for each :
+    \begin{itemize}
+        \item a start vertex
+        \item a goal vertex
+    \end{itemize}
+\end{itemize}
+
+
+
+\subsection{What is a solution}
+
+At every discrete timestep, an agent may:
+\begin{itemize}
+    \item move to an adjacent vertex
+    \item wait in its current vertex
+\end{itemize}
+
+The objective is to find collision-free paths for all agents. 
+
+The definition of collision is plural : 
+
+\begin{itemize}
+    \item Vertex collision : two agents occupy the same vertex simultaneously
+    \item Edge collision : two agents traverse the same edge in opposite directions simultaneously
+    \item  Following, cycle, swapping (less classic, see \cite{stern2019multiagentpathfindingdefinitionsvariants})
+\end{itemize}
+
+The behavior at target also influence the solution as an agent can either : 
+\begin{itemize}
+    \item Stay at target
+    \item Disappear at target
+\end{itemize}
+\subsection{Objective function}
+
+One can define several objective function to \textit{minimize}:
+\begin{itemize}
+    \item Makespan: minimize the time until the last agent reaches its goal
+    \item Sum of Costs : minimize the total path cost (or arrival times) summed across all agents
+\end{itemize}
+\subsection{Versions}
+
+Several types of instances : 
+
+\begin{itemize}
+    \item Empty grids
+    \item Random grids with obstacles
+    \item Game maps
+    \item Warehouse maps
+\end{itemize}
+\subsection{Criterias for comparison}
+To evaluate the quality of the solutions, one can compare according to several criterias :
+\begin{itemize}
+    \item Success rate : number of solves instances for a given time
+    \item Run time per instance 
+    \item Quality of the solution (objective value)
+    \item Scalability : evolution of the performances when we add agents
+    \item Memory need
+\end{itemize}
+\subsection{Focus}
+
+To make things easier, we will focus on simple version of the problem first, hence minimizing makespan and sum of costs with no vertex collision allowed and agent that stays at target. 
+
+\section{Features}
+ 
+The module \code{features.jl} builds the input matrices $X$ used by the
+statistical model, one matrix per agent, from a Multi-Agent Path Finding
+(MAPF) scenario. Two families of features are computed and kept logically
+separate:
+ 
+\begin{itemize}
+    \item \textbf{Base features}: one row per \emph{edge} of the graph
+    (6 columns), computed independently for each agent from its departure
+    and arrival vertices.
+    \item \textbf{Advanced features}: one value per \emph{agent}
+    (23 columns), capturing graph distances, Multi-value Decision Diagram
+    (MDD) structure, and pairwise conflicts with the other agents in the
+    scenario. These values are agent-level scalars, not broadcast onto
+    edges.
+\end{itemize}
+ 
+\subsection{Base (per-edge) Features}
+ 
+\subsubsection{Distance computation}
+ 
+For an agent travelling from a departure vertex \code{dep} to an arrival
+vertex \code{arr}, two single-source shortest-path computations are run
+with Dijkstra's algorithm:
+\begin{itemize}
+    \item \code{from\_dep}: the distance from \code{dep} to every vertex;
+    \item \code{to\_arr}: the distance from every vertex to \code{arr}
+    (the graph being undirected, this is equivalent to a shortest path
+    \emph{from} \code{arr}).
+\end{itemize}
+The agent's optimal trip length is \code{trip = from\_dep[arr]}. All
+distances are normalized by \code{scale}, the largest finite value reached
+in \code{to\_arr}, so that feature magnitudes are comparable across
+instances of different sizes.
+ 
+\subsubsection{The six base features}
+ 
+For every edge $(u, v)$ with weight $w$, let
+\[
+\text{detour}(u,v) = \min\big(\text{from\_dep}[u] + w + \text{to\_arr}[v],\;
+\text{from\_dep}[v] + w + \text{to\_arr}[u]\big) - \text{trip}.
+\]
+This quantity is zero exactly when the edge lies on some shortest path for
+the agent, and grows with how far using the edge (in its best orientation)
+deviates from the optimal trip. Table~\ref{tab:base-features} lists the
+six resulting columns.
+ 
+\begin{table}[h]
+\centering
+\begin{tabular}{@{}lp{15cm}@{}}
+\toprule
+\textbf{Name} & \textbf{Definition} \\
+\midrule
+\code{wait} & Indicator that the edge is a self-loop ($u = v$), i.e.\ a
+waiting action at a vertex. \\
+\code{dist\_dep} & $\min(\text{from\_dep}[u], \text{from\_dep}[v]) /
+\text{scale}$ --- distance from the departure vertex. \\
+\code{dist\_arr} & $\min(\text{to\_arr}[u], \text{to\_arr}[v]) /
+\text{scale}$ --- distance to the arrival vertex. \\
+\code{detour} & $\text{detour}(u,v) / \text{scale}$ --- extra cost induced
+by using the edge, in its most favourable direction; zero on the agent's
+shortest paths. \\
+\code{progress} & $|\text{to\_arr}[u] - \text{to\_arr}[v]| / \text{scale}$
+--- whether the edge moves the agent toward the goal or sideways
+(low value) relative to it. \\
+\code{trip} & $\text{trip} / \text{scale}$ --- normalized optimal trip
+length of the agent; constant across all edges of a given agent, encoding
+instance-level trip difficulty. \\
+\bottomrule
+\end{tabular}
+\caption{The six base, per-edge features.}
+\label{tab:base-features}
+\end{table}
+ 
+\subsection{Advanced (per-agent) Features}
+ 
+The advanced features summarize an agent's interaction with the rest of
+the scenario. They rely on each agent's Multi-value Decision Diagram
+(MDD): the set of shortest-path vertices reachable from its departure at
+each time step, restricted to those that can still reach the arrival
+within the optimal trip length. These features were taken from the paper of \cite{ZhangSoCS22}.
+ 
+\subsubsection{MDD construction}
+ 
+Because every vertex carries a self-loop of cost 1 (a waiting action),
+waiting never creates slack along an already-optimal path: a vertex on a
+shortest \code{dep}$\to$\code{arr} path can only appear at a single level
+$t = \text{from\_dep}[v]$. \code{build\_mdd} therefore assigns, for each
+time step $t \in \{0, \dots, T\}$ (with $T$ the agent's optimal trip
+length), the level
+\[
+L_t = \{\, v : \text{from\_dep}[v] = t \ \text{ and } \ \text{to\_arr}[v] =
+T - t \,\}.
+\]
+\code{mdd\_vertices} flattens all levels into a single set of vertices
+belonging to at least one level of the MDD, used for set-membership
+checks against other agents.
+ 
+\subsubsection{The 23 advanced features}
+ 
+\code{advanced\_agent\_features} computes, for agent $i$ against the set
+of all other agents $\{j \neq i\}$, the quantities listed in
+Table~\ref{tab:advanced-features}.
+ 
+\begin{table}[h]
+\centering
+\begin{tabular}{@{}p{5.0cm}p{10.0cm}@{}}
+\toprule
+\textbf{Name(s)} & \textbf{Description} \\
+\midrule
+\code{dist\_graph\_sg} &
+Graph distance $T_i$ between the agent's own start $s_i$ and goal
+$g_i$ (its optimal trip length). \\
+\code{start\_dist\_\{max,min,mean\}} &
+Statistics, over all other agents $j$, of $\text{from\_dep}_i[s_j]$:
+how far agent $i$'s start is from every other agent's start. \\
+\code{goal\_dist\_\{max,min,mean\}} &
+Statistics, over all other agents $j$, of $\text{to\_arr}_i[g_j]$:
+how far agent $i$'s goal is from every other agent's goal. \\
+\code{mdd\_width\_sum} &
+Total number of vertices across all levels of $\text{MDD}_i$
+(a measure of overall path-choice flexibility). \\
+\code{mdd\_inner\_width\_\{max,min,mean\}} &
+Same width statistics restricted to the \emph{interior} levels
+($t = 1, \dots, T_i - 1$), excluding the (necessarily singleton) start
+and goal levels. \\
+\code{mdd\_unit\_width\_count} &
+Number of levels of $\text{MDD}_i$ containing exactly one vertex, i.e.\
+``bottleneck'' time steps with no routing freedom. \\
+\code{others\_mdd\_contains\_s} &
+Number of other agents $j$ whose MDD contains agent $i$'s start $s_i$. \\
+\code{others\_mdd\_contains\_g} &
+Number of other agents $j$ whose MDD contains agent $i$'s goal $g_i$. \\
+\code{own\_mdd\_contains\_other\_s} &
+Number of other agents' starts $s_j$ that lie inside agent $i$'s own MDD. \\
+\code{own\_mdd\_contains\_other\_g} &
+Number of other agents' goals $g_j$ that lie inside agent $i$'s own MDD. \\
+\code{vertex\_conflict\_pairs}, \code{vertex\_conflict\_raw} &
+Number of other agents sharing at least one MDD vertex at the same time
+step with agent $i$ (pairs), and the total count of such shared
+(agent, time-step) occurrences summed over all other agents (raw). \\
+\code{edge\_conflict\_pairs}, \code{edge\_conflict\_raw} &
+Same, but for \emph{edge} (swap) conflicts: agent $i$ can move
+$u \to v$ between consecutive levels while some other agent's MDD allows
+the reverse move $v \to u$ at the same time steps. \\
+\code{cardinal\_conflict\_pairs}, \code{cardinal\_conflict\_raw} &
+Subset of the above restricted to \emph{cardinal} conflicts, i.e.\ those
+occurring at singleton MDD levels for both agents on both sides of the
+conflict, meaning the conflict cannot be avoided by rerouting within
+either agent's own optimal-cost paths. \\
+\code{mdd\_shared\_locations} &
+Number of vertices in agent $i$'s MDD that also belong to at least one
+other agent's MDD, regardless of the time step at which they occur. \\
+\bottomrule
+\end{tabular}
+\caption{The 23 advanced, per-agent features.}
+\label{tab:advanced-features}
+\end{table}
+ 
+\subsubsection{Conflict detection}
+ 
+Vertex, edge, and cardinal conflicts are computed jointly in a single pass
+over time steps $t = 0, \dots, \min(T_i, T_j)$ for each other agent $j$:
+ 
+\begin{itemize}
+    \item A \textbf{vertex conflict} at time $t$ occurs when
+    $L_t^i \cap L_t^j \neq \emptyset$; its raw count accumulates the size
+    of this intersection.
+    \item An \textbf{edge conflict} between $t$ and $t+1$ occurs when
+    agent $i$ can traverse an edge $u \to v$ (with $u \in L_t^i$,
+    $v \in L_{t+1}^i$, $u \neq v$, and the edge present in the graph)
+    while $v \in L_t^j$ and $u \in L_{t+1}^j$, i.e.\ the two agents could
+    swap positions along that edge.
+    \item A conflict (vertex or edge) is additionally flagged as
+    \textbf{cardinal} when it occurs at levels that are singletons on
+    \emph{both} sides for \emph{both} agents, meaning neither agent has an
+    alternative optimal-cost vertex at that time step to avoid the
+    conflict.
+\end{itemize}
+ 
+For each pair $(i, j)$, the \emph{pairs} counters increment once if any
+conflict of that type occurs anywhere along the shared time horizon, while
+the \emph{raw} counters accumulate the total number of conflicting
+occurrences.
+ 
+\subsection{Summary}
+ 
+\begin{center}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Mode} & \textbf{Granularity} & \textbf{\# columns} & \textbf{Output type} \\
+\midrule
+\code{advanced=false} & per edge & 6 & \code{Vector\{Matrix\{Float32\}\}} \\
+\code{advanced=true} & per edge + per agent & 6 + 23 = 29 & \code{Vector\{NamedTuple\{(x,z)\}\}} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\clearpage
+
+\section{Heuristics}
+
+\subsection{Prioritized planning (PP)}
+
+Prioritized planning algorithms consists of ordering the set of agents and following this defined order, assign the shortest path to the first agent and put its path as constraints, then assign the shortest path of the second respecting the path of the first one and so on. Note that this algorithm do not ensure feasibility. 
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}p{4cm}
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+}
+\toprule
+\textbf{Reference} &
+\textbf{Ensure feasability} &
+\textbf{Evaluated on} &
+\textbf{Method} &
+\textbf{MAPF Variant} &
+\textbf{Pros} &
+\textbf{Cons}
+\\
+\midrule
+
+\cite{3022473.3022494} &
+No &
+Random grids (synthetic) &
+A* with a temporal dimension and prioritized planning + data structure (reservation table) &
+
+Vertex, edge conflicts, distance de Manhattan & Easy to implement & High dependence on priority order (non feasibility)\\
+
+\cite{SHARON201540} (CBS and extension : ICBS, ECBS) & Yes & DAO, Rooms, Random maps etc (MovingAI benchmark)&  \textbf{Conflict-based}  High level : conflict solving and low level : A* & Sum of costs minimization, makespan, vertex, edge conflicts & Optimality & Can induce a lot of conflicts (tree structure)  \\
+
+\cite{ma2018searchingconsistentprioritizationmultiagent} &
+Can & DAO, Rooms, Random maps etc (MovingAI benchmark)
+ &
+ \textbf{Priority-based} Consistent prioritization (PBS) + A* &
+Sum of costs minimization, vertex, edge conflicts &
+Can be optimal, efficiency and scalability & Limited if there are a lot of agents and / or a lot of conflicts \\
+\bottomrule
+
+\end{tabularx}
+
+\caption{Heuristics for MAPF}
+\label{tab:MAPF_bibliography}
+
+\end{table}
+
+
+
+\subsection{Large neighborhood search (LNS)}
+
+
+Large neighborhood search is a meta heuristic that consists of destroying a part of the solution and repair it in order to improve the objective under consideration. 
+
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}p{4cm}
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+}
+\toprule
+\textbf{Reference} &
+\textbf{Ensure feasability} &
+\textbf{Evaluated on} &
+\textbf{Method} &
+\textbf{MAPF Variant} &
+\textbf{Pros} &
+\textbf{Cons}
+\\
+\midrule
+
+\cite{ijcai2021p568} (MAPF-LNS) &
+Improve a \textit{feasible solution} &
+DAO, Rooms, Random maps etc (MovingAI benchmark) &
+Fast MAPF solver + local reparation with CBS based algorithm (exact) with neighborhood map or agent based or random &
+
+Vertex, edge conflicts, sum of costs & Scalability & No optimal guarantee\\
+\cite{Li2022MAPFLNS2} (MAPF-LNS2)
+ & Repair and improve (collisions accepted, can be \textit{not feasible}) & DAO, Rooms, Random maps etc (MovingAI benchmark)& Collision based neighborhood & Sum of costs minimization, makespan, vertex, edge conflicts & Feasibility and fast &  No optimal guarantee \\
+
+
+\bottomrule
+
+\end{tabularx}
+
+\caption{Metaheuristics for MAPF}
+\label{tab:MAPF_bibliography}
+
+\end{table}
+
+
+
+\section{Learning}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabularx}{\textwidth}{
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}p{2.5cm}
+>{\raggedright\arraybackslash}p{2.5cm}
+>{\raggedright\arraybackslash}p{2.5cm}
+>{\raggedright\arraybackslash}X
+>{\raggedright\arraybackslash}X
+}
+\toprule
+\textbf{Reference} &
+\textbf{Type of learning} &
+\textbf{Evaluated on} &
+\textbf{Method} &
+\textbf{Features} &
+\textbf{Supervision} &
+\textbf{Learning on}
+\\
+\midrule
+
+ \cite{ZhangSoCS22}  &
+Supervised learning with SVM ranker &
+Random maps &
+Learn ordering for PP & 
+Shortest path \& length, Manhattan distance, number of potential conflict, closeness with other agents, map info
+
+ & Supervised learning : run PP offline a lot of time and select the best result for target to be learned  & Priority order for PP \\
+\cite{yan2024neural}
+ & Supervised learning with DNN and 3D convolutions &  Random & Learn neighborhood for LNS : rank the agent to be considered in the neighborhood & Number of conflicts, information about current path & Generate a loads of neighborhood, destroy and repair and chose the best solution &  Neighborhood for LNS \\
+\cite{VeerapaneniICAPS24} & Imitation learning & Random maps & Guidance for move choice policy  & Information of maps, local positions and neighborhood &  Learn on optimal solution or best solution found : imitate best move to make for each movement& Probability distribution of action that feed an heuristic \\
+
+\bottomrule
+
+\end{tabularx}
+
+\caption{Learning for MAPF}
+\label{tab:MAPF_bibliography}
+
+\end{table}
+
+
+
+\section{SOTA}
+
+\begin{itemize}
+    \item CBS 
+    \item BCP
+    \item LACAM
+    \item LNS2
+    \item TASS
+\end{itemize}
+\section{Time ordering ?}
+
+PIBT 
+\section{Hypothesis and planning}
+\section{Benchmark}
+\begin{itemize}
+    \item Dragon Age : Origin (DAO)
+    \item Dragon Age 2 (DA2)
+    \item City Maps : Berlin, Boston, Paris
+    \item Empty grids (Open)
+    \item Random grids
+    \item Maze
+    \item Room
+    \item Warehouse
+\end{itemize}
+Websites :
+\begin{itemize}
+    \item From \cite{SturtevantNR2012BfGP}, \url{https://movingai.com/benchmarks/mapf.html}
+    \item From \cite{shen2023trackingprogressmultiagentpath}, \url{https://tracker.pathfinding.ai}
+\end{itemize}
+
+ 
+\section{ Ideas for DFL}
+\begin{figure}[!h]
+\centering
+
+\begin{tikzpicture}[
+    node distance=3cm and 3.cm,
+    block/.style={rectangle, draw, minimum height=1cm, minimum width=1.2cm, align=center, fill=blue!5},
+    arrow/.style={-Stealth, thick}
+]
+    % Noeuds
+    \node (A) {};
+    \node [block, right=of A] (B) {ML model \\ $\varphi_\omega$};
+    \node [block, right=of B] (C) {Combinatorial \\ optimization \\ layer \\
+    Shortest paths};
+    \node [block, right=of C] (D) {Loss};
+    % Flèches avec labels
+    \draw [arrow] (A) -- node[above] {MAPF instance}(B);
+    \draw [arrow] (A) -- node[below] {and features}(B);
+    \draw [arrow] (B) -- node[above] {$\theta$ } (C);
+    \draw [arrow] (B) -- node[below] {costs} (C);
+    \draw [arrow] (C) -- node[above] {Solution } (D);
+     \draw [arrow] (C) -- node[below] {path per agent } (D);
+\end{tikzpicture}
+\caption{DFL pipeline for MAPF (training)}
+\label{fig:coaml_pipeline}
+\end{figure}
+
+\begin{figure}[!h]
+\centering
+
+\begin{tikzpicture}[
+    node distance=3cm and 3.cm,
+    block/.style={rectangle, draw, minimum height=1cm, minimum width=1.2cm, align=center, fill=blue!5},
+    arrow/.style={-Stealth, thick}
+]
+    % Noeuds
+    \node (A) {};
+    \node [block, right=of A] (B) {Trained ML model \\ $\varphi_\omega$};
+    \node [block, right=of B] (C) {Prioritized \\ planning};
+    % Flèches avec labels
+    \draw [arrow] (A) -- node[above] {MAPF instance}(B);
+    \draw [arrow] (A) -- node[below] {and features}(B);
+    \draw [arrow] (B) -- node[above] {$\theta$ } (C);
+    \draw [arrow] (B) -- node[below] {costs} (C);
+    \draw [arrow] (C) -- node[above] {Solution } (D);
+     \draw [arrow] (C) -- node[below] {path per agent } (D);
+\end{tikzpicture}
+\caption{DFL pipeline for MAPF (inference)}
+\label{fig:coaml_pipeline}
+\end{figure}
+
+
+
+
+
+\subsection{Repair solution}
+
+Did not find a lot of literature 
+
+Ideas : from the outputted shortest paths in the inference pipeline, solve a problem of "adding pause". Each path should stay the same and the goal is to add the fewest pause to make the solution feasible : scheduling / ordering problem 
+If the outputted paths do not have a lot of conflict then an exact (if it does exits) algorithm could work
+
+
+\subsection{Problems and ideas}
+\begin{itemize}
+    \item How to ensure feasibility with FYL ?
+    \item Is this possible to apply postprocessing before computing FYL ?
+\end{itemize}
+
+\begin{itemize}
+    \item Is there a way to penalize the number of conflicts in the FYL ?
+\end{itemize}
+
+\include{implementation_details}
+
+\section{First implementation}
+
+As a first test implementation we focus on the $8\times8$ empty grid benchmark with 10 agents. We train on 18 instances for 30 epochs and test on 4 instances.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Split} & \textbf{Method} & \textbf{Feasible} & \textbf{Mean gap} & \textbf{Max gap} \\
+\midrule
+\multirow{4}{*}{\textbf{Test} (4 instances)}
+    & DFL --- base features only         & 100.0\% & 12.98\% & 32.00\% \\
+    & DFL --- base + advanced features   & 100.0\% & 10.48\% & 22.00\% \\
+    & Cooperative A*                     & 100.0\% & \textbf{5.60\%}  & \textbf{12.28\%} \\
+    & Independent Dijkstra               & 0.0\%   & $-1.03\%$ & 0.00\% \\
+\midrule
+\multirow{4}{*}{\textbf{Train} (18 instances)}
+    & DFL --- base features only         & 100.0\% & 7.19\%  & 26.42\% \\
+    & DFL --- base + advanced features   & 100.0\% & \textbf{5.82\%}  & \textbf{20.37\%} \\
+    & Cooperative A*                     & 100.0\% & 9.22\%  & 45.28\% \\
+    & Independent Dijkstra               & 0.0\%   & $-1.51\%$ & 0.00\% \\
+\bottomrule
+\end{tabular}
+\caption{Feasibility and cost gap by method and data split. DFL rows compare training with base (per-edge) features only against base features combined with the 23 advanced (per-agent) features. Remaining DFL conflicts: 0 in all four configurations.}
+\label{tab:dfl-results}
+\end{table}
+
+We then keep the same train and test proportions but look at all scenarios with 1 to 15 agents: 
+
+\begin{table}[h]
+\centering
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Split} & \textbf{Method} & \textbf{Feasible} & \textbf{Mean gap} & \textbf{Max gap} \\
+\midrule
+\multirow{4}{*}{Test (60 instances)}
+    & DFL --- base features only         & 100.0\% & 8.37\% & 46.67\% \\
+    & DFL --- base + advanced features   & 100.0\% & 8.17\% & 46.67\% \\
+    & Cooperative A*                     & 100.0\% & 7.24\% & 37.50\% \\
+    & Independent Dijkstra               & 30.0\%  & $-0.66\%$ & 0.00\% \\
+\midrule
+\multirow{4}{*}{Train (270 instances)}
+    & DFL --- base features only         & 100.0\% & 6.37\% & 49.15\% \\
+    & DFL --- base + advanced features   & 100.0\% & 6.07\% & 41.10\% \\
+    & Cooperative A*                     & 100.0\% & 5.67\% & 37.29\% \\
+    & Independent Dijkstra               & 24.4\%  & $-1.40\%$ & 0.00\% \\
+\bottomrule
+\end{tabular}
+\caption{Feasibility and cost gap by method and data split (agents 1--10, \texttt{empty-8-8}). DFL rows compare training with base (per-edge) features only against base features combined with the 23 advanced (per-agent) features. Remaining DFL conflicts: 0 in all configurations.}
+\label{tab:dfl-results-scaled}
+\end{table}
+
+\end{document}

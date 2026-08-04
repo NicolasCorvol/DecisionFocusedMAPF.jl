@@ -1,0 +1,138 @@
+\section{Détails d'implémantaions : choix, limites et next steps}
+
+Cette section recense les choix de modélisation, les difficultés rencontrées et les points fragiles de la premiere version de la pipeline.
+La pipeline est fonctionnelle de
+bout en bout sur \texttt{empty-8-8} : 
+\begin{enumerate}
+    \item parsing des instances : il y avait un problème https dans la récupération du repo MAPF de Guillaume, un nouveau fichier \texttt{import\_solution.jl}, fait le travail
+    \item construction du dataset à imiter : la CO layer est un plus court chemin dans un graph
+    \item apprentissage par Fenchel-Young loss 
+    \item Inference avec \textit{prioritize planning} avec un graphe pondéré par agent
+\end{enumerate}
+
+\begin{figure}[!h]
+\centering
+
+\begin{tikzpicture}[
+    node distance=3cm and 3.cm,
+    block/.style={rectangle, draw, minimum height=1cm, minimum width=1.2cm, align=center, fill=blue!5},
+    arrow/.style={-Stealth, thick}
+]
+    % Noeuds
+    \node (A) {};
+    \node [block, right=of A] (B) {$\varphi_\omega$};
+    \node [block, right=of B] (C) {CO layer: \\
+    shortest paths \\ (Dijkstra)};
+    \node [right=of C] (D) {};
+    \draw [arrow] (A) -- node[above] {$x_a$}(B);
+    \draw [arrow] (B) -- node[above] {$\theta_a$ } (C);
+    \draw [arrow] (B) -- node[below] {costs per edge} (C);
+    \draw [arrow] (C) -- node[above] {$y_a$} (D);
+     \draw [arrow] (C) -- node[below] {path} (D);
+\end{tikzpicture}
+\caption{DFL pipeline for MAPF (training)}
+\label{fig:coaml_pipeline}
+\end{figure}
+
+\subsection{Tableau de synthese}
+
+\begin{longtable}{p{2.3cm}p{3.3cm}p{3.9cm}p{3.4cm}}
+\toprule
+\textbf{Sujet} & \textbf{Solution actuelle} & \textbf{Problemes} & \textbf{Next step} \\
+\midrule
+\endfirsthead
+\toprule
+\textbf{Sujet} & \textbf{Solution actuelle} & \textbf{Problemes} & \textbf{Next step} \\
+\midrule
+\endhead
+
+Absence du temps
+& $\theta$ statique sur les 176 aretes ; $y_e$ = nombre de passages sur l'arete $e$
+& Perte du \emph{quand} : on sait combien de fois un agent attend, pas a quel instant. Cycles et re-passages possibles et non distinguables
+& Graphe temps-etendu : sommets $(v,t)$, $\theta$ de dimension $T \times 288$ \\ \hline \addlinespace
+
+Attente
+& \texttt{parse\_benchmark\_map} contient les arêtes $(v,v)$ (boucle)
+& Le maximiseur ne les empruntera jamais
+& Plus de problème une fois le temps considéré où une attente peut avoir un coût plus petit \\
+ \hline \addlinespace
+
+Decodage $y \to$ chemin
+& Parcours glouton du multigraphe : on part de \texttt{dep} et on consomme les aretes incidentes une a une
+& Non robuste : une attente ne sera jamais traitée
+& Plus de problème avec le temps \\
+ \hline \addlinespace
+
+Padding a $T=2\times t_{max}$
+& Pas besoin
+& Toutes les solutions ont la même taille : $y \in \mathbb{N}^{|E|}$
+& Ajouter un padding si on considère le temps -> Attention à ne pas introduire de fuite dans la data \\
+ \hline \addlinespace
+
+\rowcolor{red} Signe de $\theta$
+& $\theta = -\mathrm{softplus}(\cdot) > 0$ MAIS les coûts perturbés peuvent être positifs
+& $\theta = \max(10^{-3}, 0)$
+& Avec le temps : programmation dynamique donc ok avec poids negatifs). On pourrait utiliser \texttt{PerturbedMultiplicative} ?\\
+ \hline \addlinespace
+
+Features
+& 6 features par (agent, arete) + ceux du papier ... (Gilles)
+& \textcolor{green}{Gilles}
+& \textcolor{green}{Gilles} \\
+ \hline \addlinespace
+
+Congestion
+& Aucune feature sur les autres agents. 1 point du dataset = 1 agent
+& \textcolor{green}{Gilles}
+& \textcolor{green}{Gilles} \\
+ \hline \addlinespace
+
+\textit{Prioritize planning}
+& Besoin d'un script qui utilise un graphe pondéré différent par agent. Boucle de MAPF.jl reecrite
+& Pas d'apprentissage de l'ordre
+& ? \\
+ \hline \addlinespace
+ 
+Structure du code
+& Tout dans \texttt{script/first\_test.jl} + utilisation de Julia
+& You know
+& Restructurer + changer de language ?? \\
+\bottomrule
+\end{longtable}
+
+\subsection{Detail par sujet}
+
+\subsubsection{Absence du temps dans la representation}
+
+Choix de modélisation : travailler sur un graphe statique par agent. Un chemin est alors encodé par le vecteur $y \in \mathbb{N}^{|E|}$ ou $y_e$
+compte le nombre de passages sur l'arete $e$. $\theta = (\theta_e)_{e\in E}$ encode un coût par arête.
+La CO layer $\text{argmax} \ \theta \cdot y$ renvoie donc le plus court chemin sur ce graphe. 
+
+\textcolor{red}{Problèmes:}
+\begin{enumerate}
+    \item Une solution $y^*$ contenant une attente ou une boucle va avoir $y_e >1$ pour une certaine arête, ce qui ne sera pas une solution optimale de la CO layer.
+    \item lors de la perturbation $\varepsilon$, le poids $\theta$ peut devenir négatif
+\end{enumerate} 
+
+
+De manière générale, le fait de ne pas avoir d'information temporelle est un problème, nous pourrions passer au graphe temps-etendu $G_T = (V_T, E_T)$ où chaque sommet $v$ est copier $T$ fois et devient des sommets temporels $(v,t)$, et où les arcs deviennent des arcs de mouvement dans le temps
+$(u,t) \to (v,t+1)$.
+
+Le choix du padding $T$ est important, nous pourrions le fixé à 2 fois le temps maximal d'un chemin dans la solution optimale.
+
+
+\subsubsection{Le decodage, maillon fragile}
+
+Reconstruire un chemin depuis $y$ se fait par un parcours glouton : on part du
+sommet de depart et on consomme les aretes incidentes encore disponibles. Le
+test aller-retour \texttt{decode(encode(p)) == p} passe sur les sorties de
+Dijkstra, qui sont des chemins simples.
+
+\subsubsection{Les features}
+
+\textcolor{green}{Gilles}
+
+\subsubsection{L'absence de couplage entre agents}
+
+\textcolor{green}{Gilles}
+

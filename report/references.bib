@@ -1,0 +1,144 @@
+@inproceedings{3022473.3022494,
+author = {Silver, David},
+title = {Cooperative pathfinding},
+year = {2005},
+publisher = {AAAI Press},
+abstract = {Cooperative Pathfinding is a multi-agent path planning problem where agents must find non-colliding routes to separate destinations, given full information about the routes of other agents. This paper presents three new algorithms for efficiently solving this problem, suitable for use in Real-Time Strategy games and other real-time environments. The algorithms are decoupled approaches that break down the problem into a series of single-agent searches. Cooperative A* (CA*) searches space-time for a non-colliding route. Hierarchical Cooperative A* (HCA*) uses an abstract heuristic to boost performance. Finally, Windowed Hierarchical Cooperative A* (WHCA*) limits the space-time search depth to a dynamic window, spreading computation over the duration of the route. The algorithms are applied to a series of challenging, maze-like environments, and compared to A* with Local Repair (the current video-games industry standard). The results show that the new algorithms, especially WHCA*, are robust and efficient solutions to the Cooperative Pathfinding problem, finding more successful routes and following better paths than Local Repair A*.},
+booktitle = {Proceedings of the First AAAI Conference on Artificial Intelligence and Interactive Digital Entertainment},
+pages = {117–122},
+numpages = {6},
+keywords = {search techniques, path planning, group behaviour},
+location = {Marina del Rey, California},
+series = {AIIDE'05}
+}
+@misc{ma2018searchingconsistentprioritizationmultiagent,
+      title={Searching with Consistent Prioritization for Multi-Agent Path Finding}, 
+      author={Hang Ma and Daniel Harabor and Peter J. Stuckey and Jiaoyang Li and Sven Koenig},
+      year={2018},
+      eprint={1812.06356},
+      archivePrefix={arXiv},
+      primaryClass={cs.AI},
+      url={https://arxiv.org/abs/1812.06356}, 
+}
+@inproceedings{ijcai2021p568,
+  title     = {Anytime Multi-Agent Path Finding via Large Neighborhood Search},
+  author    = {Li, Jiaoyang and Chen, Zhe and Harabor, Daniel and Stuckey, Peter J. and Koenig, Sven},
+  booktitle = {Proceedings of the Thirtieth International Joint Conference on
+               Artificial Intelligence, {IJCAI-21}},
+  publisher = {International Joint Conferences on Artificial Intelligence Organization},
+  editor    = {Zhi-Hua Zhou},
+  pages     = {4127--4135},
+  year      = {2021},
+  month     = {8},
+  note      = {Main Track},
+  doi       = {10.24963/ijcai.2021/568},
+  url       = {https://doi.org/10.24963/ijcai.2021/568},
+}
+
+@misc{stern2019multiagentpathfindingdefinitionsvariants,
+      title={Multi-Agent Pathfinding: Definitions, Variants, and Benchmarks}, 
+      author={Roni Stern and Nathan Sturtevant and Ariel Felner and Sven Koenig and Hang Ma and Thayne Walker and Jiaoyang Li and Dor Atzmon and Liron Cohen and T. K. Satish Kumar and Eli Boyarski and Roman Bartak},
+      year={2019},
+      eprint={1906.08291},
+      archivePrefix={arXiv},
+      primaryClass={cs.AI},
+      url={https://arxiv.org/abs/1906.08291}, 
+}
+
+@article{SturtevantNR2012BfGP,
+title = {Benchmarks for Grid-Based Pathfinding},
+abstract = {The study of algorithms on grids has been widespread in a number of research areas. Grids are easy to implement and offer fast memory access. Because of their simplicity, they are used even in commercial video games. But, the evaluation of work on grids has been inconsistent between different papers. Many research papers use different problem sets, making it difficult to compare results between papers. Furthermore, the performance characteristics of each test set are not necessarily obvious. This has motivated the creation of a standard test set of maps and problems on the maps that are open for all researchers to use. In addition to creating these sets, we use a variety of metrics to analyze the properties of the test sets. The goal is that these test sets will be useful to many researchers, making experimental results more comparable across papers, and improving the quality of research on grid-based domains.},
+author = {Sturtevant, N. R},
+doi = {10.1109/TCIAIG.2012.2197681},
+issn = {1943-068X},
+journal = {IEEE transactions on computational intelligence and AI in games.},
+keywords = {Measurement;Road transportation;pathfinding;Accuracy;search;Games;Grid;Benchmark testing;Logic gates;Educational institutions;path planning;map},
+language = {eng},
+number = {2},
+pages = {144 - 148},
+publisher = {IEEE},
+volume = {4},
+year = {2012},
+}
+
+@misc{shen2023trackingprogressmultiagentpath,
+      title={Tracking Progress in Multi-Agent Path Finding}, 
+      author={Bojie Shen and Zhe Chen and Muhammad Aamir Cheema and Daniel D. Harabor and Peter J. Stuckey},
+      year={2023},
+      eprint={2305.08446},
+      archivePrefix={arXiv},
+      primaryClass={cs.AI},
+      url={https://arxiv.org/abs/2305.08446}, 
+}
+@article{SHARON201540,
+title = {Conflict-based search for optimal multi-agent pathfinding},
+journal = {Artificial Intelligence},
+volume = {219},
+pages = {40-66},
+year = {2015},
+issn = {0004-3702},
+doi = {https://doi.org/10.1016/j.artint.2014.11.006},
+url = {https://www.sciencedirect.com/science/article/pii/S0004370214001386},
+author = {Guni Sharon and Roni Stern and Ariel Felner and Nathan R. Sturtevant},
+keywords = {Heuristic search, Multi-agent, Pathfinding},
+abstract = {In the multi-agent pathfinding problem (MAPF) we are given a set of agents each with respective start and goal positions. The task is to find paths for all agents while avoiding collisions. Most previous work on solving this problem optimally has treated the individual agents as a single ‘joint agent’ and then applied single-agent search variants of the A* algorithm. In this paper we present the Conflict Based Search (CBS) a new optimal multi-agent pathfinding algorithm. CBS is a two-level algorithm that does not convert the problem into the single ‘joint agent’ model. At the high level, a search is performed on a Conflict Tree (CT) which is a tree based on conflicts between individual agents. Each node in the CT represents a set of constraints on the motion of the agents. At the low level, fast single-agent searches are performed to satisfy the constraints imposed by the high level CT node. In many cases this two-level formulation enables CBS to examine fewer states than A* while still maintaining optimality. We analyze CBS and show its benefits and drawbacks. Additionally we present the Meta-Agent CBS (MA-CBS) algorithm. MA-CBS is a generalization of CBS. Unlike basic CBS, MA-CBS is not restricted to single-agent searches at the low level. Instead, MA-CBS allows agents to be merged into small groups of joint agents. This mitigates some of the drawbacks of basic CBS and further improves performance. In fact, MA-CBS is a framework that can be built on top of any optimal and complete MAPF solver in order to enhance its performance. Experimental results on various problems show a speedup of up to an order of magnitude over previous approaches.}
+}
+@inproceedings{Li2022MAPFLNS2,
+  author    = {Jiaoyang Li and Zhe Chen and Daniel Harabor and Peter J. Stuckey and Sven Koenig},
+  title     = {MAPF-LNS2: Fast Repairing for Multi-Agent Path Finding via Large Neighborhood Search},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  year      = {2022},
+  volume    = {36},
+  number    = {9},
+  pages     = {10256--10265},
+  doi       = {10.1609/aaai.v36i9.21266}
+}
+
+@inproceedings{ZhangSoCS22,
+  author    = {Shuyang Zhang and Jiaoyang Li and Taoan Huang and Sven Koenig and Bistra Dilkina},
+  title     = {Learning a Priority Ordering for Prioritized Planning in Multi-Agent Path Finding},
+  booktitle = {Proceedings of the International Symposium on Combinatorial Search},
+  volume    = {15},
+  number    = {1},
+  pages     = {208--216},
+  year      = {2022},
+  month     = jul,
+  doi       = {10.1609/socs.v15i1.21769},
+  publisher = {AAAI Press}
+}
+
+@inproceedings{
+yan2024neural,
+title={Neural Neighborhood Search for Multi-agent Path Finding},
+author={Zhongxia Yan and Cathy Wu},
+booktitle={The Twelfth International Conference on Learning Representations},
+year={2024},
+url={https://openreview.net/forum?id=2NpAw2QJBY}
+}
+
+@inproceedings{VeerapaneniICAPS24,
+  author    = {Rishi Veerapaneni and Qian Wang and Kevin Ren and Arthur Jakobsson and Jiaoyang Li and Maxim Likhachev},
+  title     = {Improving Learnt Local MAPF Policies with Heuristic Search},
+  booktitle = {Proceedings of the International Conference on Automated Planning and Scheduling},
+  volume    = {34},
+  number    = {1},
+  pages     = {597--606},
+  year      = {2024},
+  month     = may,
+  doi       = {10.1609/icaps.v34i1.31522},
+  publisher = {AAAI Press}
+}
+
+@inproceedings{ZhangIJCAI24,
+  author    = {Yuanhang Zhang and Hongxin Jiang and Vraj Bhatt and Stefanos Nikolaidis and Jiaoyang Li},
+  title     = {Guidance Graph Optimization for Lifelong Multi-Agent Path Finding},
+  booktitle = {Proceedings of the Thirty-Third International Joint Conference on Artificial Intelligence (IJCAI-24)},
+  pages     = {311--320},
+  year      = {2024},
+  month     = aug,
+  address   = {Jeju, Korea},
+  doi       = {10.24963/ijcai.2024/35},
+  publisher = {International Joint Conferences on Artificial Intelligence Organization},
+  editor    = {Kate Larson},
+  isbn      = {978-1-956792-03-0}
+}
