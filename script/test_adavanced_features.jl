@@ -56,9 +56,9 @@ test_scens = [
     for type_id in type_ids_test
 ]
 
-X_train = get_xs_from_scen.(train_scens; advanced=true)
-X_val = get_xs_from_scen.(val_scens; advanced=true)
-X_test = get_xs_from_scen.(test_scens; advanced=true)
+X_train = get_xs_from_scen.(train_scens; advanced=true, topo=true)
+X_val = get_xs_from_scen.(val_scens; advanced=true, topo=true)
+X_test = get_xs_from_scen.(test_scens; advanced=true, topo=true)
 
 mapf1 = MAPF(train_scens[1])
 edges1 = edge_list(mapf1.graph)
@@ -134,7 +134,7 @@ function build_model(
     hidden_combine::Int=16,
 )
     edge_net = Dense(length(FEATURE_NAMES) => hidden_edge, relu)
-    agent_net = Dense(length(ADVANCED_FEATURE_NAMES) => hidden_agent, leakyrelu)
+    agent_net = Dense(length(ADVANCED_FEATURE_NAMES_TOPO) => hidden_agent, leakyrelu)
     combine_net = Chain(
         Dense(hidden_edge + hidden_agent => hidden_combine, relu), Dense(hidden_combine => 1)
     )
@@ -277,7 +277,7 @@ function evaluate(model, scens; seed::Int=0)
         optimal = sum_of_costs(sol_ref, mapf)
         order = randperm(rng, length(mapf.departures))
 
-        θs = [model(x) for x in get_xs_from_scen(scen; advanced=true)]
+        θs = [model(x) for x in get_xs_from_scen(scen; advanced=true, topo=true)]
         sol_dfl = prioritized_planning(mapf, θs, order)
         sol_coop = cooperative_astar(mapf, order)
         sol_ind = independent_dijkstra(mapf)

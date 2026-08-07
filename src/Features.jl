@@ -3,16 +3,17 @@
 # Feature engineering du graphe : construction des matrices X (une par agent)
 # utilisées comme entrée du modèle statistique.
 #
-# Deux familles de features, fusionnées en un seul jeu de colonnes :
+# Trois familles de features, fusionnées en un seul jeu de colonnes :
+#   - features "topologiques" : relatifs au graphe dans son ensemble sans considérer les agents
 #   - features "de base"    : une ligne par ARÊTE du graphe (comme avant).
 #   - features "avancées"   : une valeur par AGENT (distances, MDD, conflits),
 #                             diffusée (broadcast) sur toutes les arêtes de cet
 #                             agent pour pouvoir être concaténée aux premières.
 #
-# `get_xs_from_scen(scen; advanced=false)` bascule entre les deux : par défaut
+# `get_xs_from_scen(scen; advanced=false, topo = false)` bascule entre les 3 : par défaut
 # on retrouve exactement le comportement d'origine (6 colonnes par arête) ;
-# `advanced=true` ajoute les 26 colonnes avancées (32 colonnes au total).
-#
+# `advanced=true` ajoute les 26 colonnes avancées (32 colonnes au total) ;
+# `topo=true` ajoute les 15 colonnes.
 # Dépendances attendues dans l'environnement appelant :
 #   using MultiAgentPathFinding
 #   using MultiAgentPathFinding: dijkstra
@@ -22,12 +23,109 @@
 #   using Statistics: mean
 
 # =============================================================================
+# Features topologiques (par graphe)
+# =============================================================================
+
+# =============================================================================
+# Features globales de la carte (topologie pure, un vecteur par graphe)
+# =============================================================================
+
+# Dépendances additionnelles nécessaires :
+#   using Graphs: nv, ne, degree, connected_components, articulation,
+#                 biconnected_components, core_number, gdistances,
+#                 laplacian_spectrum
+#   using Statistics: mean, std
+using Graphs
+const GRAPH_FEATURE_NAMES = [
+    "num_vertices", "num_edges", "density",                                  # 1-3
+    "degree_mean", "degree_std", "degree_max", "degree_min",                 # 4-7
+    "articulation_ratio",                                                    # 8
+    "biconnected_components_count",                                         # 9
+    "coreness_mean", "coreness_max",                                         # 10-11
+    "cyclomatic_number",                                                     # 12
+    "num_connected_components",                                             # 13
+    "spectral_gap",                                                          # 14
+    "diameter_approx",                                                       # 15
+]
+
+function topological_features_all_agents(graph)
+    n = nv(graph) 
+    m = ne(graph)
+
+    # 1-3. taille / densité
+    density = n > 1 ? (2 * m) / (n * (n - 1)) : 0.0
+
+    # 4-7. distribution du degré
+    g_topology = deepcopy(graph)
+for v in vertices(g_topology)
+    rem_edge!(g_topology, v, v)  # enlève les self-loops juste pour le calcul des features
+end
+
+    degs = degree(g_topology)
+    deg_mean = mean(degs)
+    deg_std = std(degs)
+    deg_max = maximum(degs)
+    deg_min = minimum(degs)
+
+    # 8. points d'articulation (goulots durs : leur retrait déconnecte le graphe)
+    arts = articulation(g_topology)
+    articulation_ratio = length(arts) / n
+
+    # 9. composantes biconnexes (plus il y en a de petites, plus la carte est
+    #    "en couloirs" ; peu de grosses composantes = carte ouverte)
+    bcc = biconnected_components(g_topology)
+    n_bcc = length(bcc)
+
+    # 10-11. k-core : sépare zones denses (cœur élevé) de culs-de-sac/couloirs
+    #    fins (cœur faible)
+    cores = core_number(g_topology)
+    core_mean = mean(cores)
+    core_max = maximum(cores)
+
+    # 12-13. redondance de chemins (nombre cyclomatique) et connexité globale
+    ccs = connected_components(g_topology)
+    n_cc = length(ccs)
+    cyclomatic = m - n + n_cc
+
+    # 14. gap spectral (connectivité algébrique = λ2 du Laplacien) : mesure la
+    #    présence de bottlenecks globaux, indépendamment des shortest paths
+    spec_gap = try
+        vals = sort(laplacian_spectrum(g_topology))
+        length(vals) > 1 ? Float64(vals[2]) : 0.0
+    catch
+        0.0
+    end
+
+    # 15. diamètre approché par double balayage BFS (2 BFS, pas d'APSP)
+    diam = try
+        d0 = gdistances(g_topology, 1)
+        u = argmax(d0)
+        d1 = gdistances(g_topology, u)
+        Float64(maximum(filter(isfinite, d1)))
+    catch
+        0.0
+    end
+
+    return Float32[
+        n, m, density,
+        deg_mean, deg_std, deg_max, deg_min,
+        articulation_ratio,
+        n_bcc,
+        core_mean, core_max,
+        cyclomatic,
+        n_cc,
+        spec_gap,
+        diam,
+    ]
+end
+# =============================================================================
 # Features de base (par arête)
 # =============================================================================
 
 # Arêtes du triangle supérieur, dans l'ordre exact de `vectorize_weights`
 # (colonne-major). Cet ordre indexera θ, ce qui garantit qu'un θ prédit sera
 # réinjectable tel quel dans `replace_weights` à l'inférence.
+
 function edge_list(graph)
     W = graph.weights
     rows = rowvals(W)
@@ -105,6 +203,8 @@ const ADVANCED_FEATURE_NAMES = [
     "cardinal_conflict_pairs", "cardinal_conflict_raw",                           # 11c
     "mdd_shared_locations",                                                       # 12
 ]
+
+const ADVANCED_FEATURE_NAMES_TOPO = vcat( ADVANCED_FEATURE_NAMES    , GRAPH_FEATURE_NAMES)
 
 # Features avancées pour TOUS les agents d'un scénario (une passe : MDD et
 # distances sont partagés entre les 26 features de chaque agent).
@@ -228,13 +328,23 @@ end
 #     échelles d'information (par-arête / par-agent) restent séparées ; c'est
 #     au modèle de décider comment les recombiner (ex. pooling sur `x` avant
 #     de concaténer `z`).
-function get_xs_from_scen(scen::BenchmarkScenario; advanced::Bool=false)
+#   - `topo=false` (défaut) : vecteur de A matrices (nb arêtes) × 6,
+#     comme avant — inchangé, rien à adapter côté appelant.
+#   - `topo=true` : vecteur de A NamedTuples `(; x, z)`, où `x` est la
+#     même matrice (nb arêtes) × 6 et `z` le vecteur de 15 (+ 23 features avancées si il y a)
+#     de l'agent (une valeur par info, pas répétée par arête). 
+
+function get_xs_from_scen(scen::BenchmarkScenario;
+    advanced::Bool=false,
+    topo::Bool=false)
+
     mapf = MAPF(scen)
     edges = edge_list(mapf.graph)
 
     base = Vector{Matrix{Float32}}(undef, length(mapf.departures))
     from_deps = Vector{Vector{Float64}}(undef, length(mapf.departures))
     to_arrs = Vector{Vector{Float64}}(undef, length(mapf.departures))
+
     for (a, (dep, arr)) in enumerate(zip(mapf.departures, mapf.arrivals))
         x, from_dep, to_arr = agent_features(mapf.graph, edges, dep, arr)
         base[a] = x
@@ -242,8 +352,20 @@ function get_xs_from_scen(scen::BenchmarkScenario; advanced::Bool=false)
         to_arrs[a] = to_arr
     end
 
-    !advanced && return base
+    if !advanced && !topo
+        return base
+    end
 
-    adv = advanced_features_all_agents(mapf, from_deps, to_arrs)
-    return [(; x, z) for (x, z) in zip(base, adv)]
+    adv = advanced ? advanced_features_all_agents(mapf, from_deps, to_arrs) : nothing
+    top = topo ? topological_features_all_agents(mapf.graph) : nothing  # un seul vecteur pour tout le graphe
+
+    if advanced && topo
+        return [(; x, z=vcat(z, top)) for (x, z) in zip(base, adv)]
+    elseif advanced
+        return [(; x, z) for (x, z) in zip(base, adv)]
+    elseif topo
+        return [(; x, z=top) for x in base]
+    else
+        return base
+    end
 end
