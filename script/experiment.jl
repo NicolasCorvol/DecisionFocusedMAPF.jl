@@ -12,8 +12,17 @@ Pkg.activate(joinpath(@__DIR__, ".."))
 const USAGE = """
 Usage : julia --project=. script/experiment.jl [options] [tag]
 
-  -i, --instance CARTE   carte du benchmark                    (défaut empty-8-8)
-  -a, --agents SPEC      nombres d'agents. Liste, intervalle, ou mélange :
+  -i, --instance SPEC    carte(s) d'entraînement. Une ou plusieurs, avec des
+                         tailles propres à chacune si besoin :
+                           maze-32-32-4
+                           room-32-32-4,random-32-32-10
+                           empty-16-16@40-60:10+room-32-32-4@20-30:5
+                         (séparateur `+` dès qu'on utilise `@`)
+      --test-instance S  carte(s) de test, si différentes de l'entraînement.
+                         C'est l'expérience de généralisation : le test prend
+                         alors les type_ids 1:N au lieu de prolonger la
+                         numérotation, puisqu'aucune fuite n'est possible.
+  -a, --agents SPEC      tailles par défaut, pour les cartes sans `@` :
                            20,25,30   20-30   20-30:2   20:30   20-24,30
   -e, --epochs N         epochs d'entraînement                 (défaut 30)
       --eps X            amplitude de la perturbation          (défaut 0.05)
@@ -26,15 +35,21 @@ Usage : julia --project=. script/experiment.jl [options] [tag]
   -t, --tag NOM          suffixe du dossier de résultats
   -h, --help             affiche ce message
 
-Exemple :
+Exemples :
   julia --project=. script/experiment.jl -i maze-32-32-4 -a 20-30:5 -e 20 --eps 0.02 -t maze1
 
+  julia --project=. script/experiment.jl -t generalisation -e 25 --eps 0.02 \\
+    -i "empty-16-16@40-60:10+room-32-32-4@20-30:5+random-32-32-10@30-50:10" \\
+    --test-instance "maze-32-32-4@20-30:5"
+
 Les variables d'environnement de même rôle restent reconnues : INSTANCE,
-AGENTS, NB_EPOCHS, EPS, NB_SAMPLES, LR, N_TRAIN, N_VAL, N_TEST, EVAL_EVERY.
+TEST_INSTANCE, AGENTS, NB_EPOCHS, EPS, NB_SAMPLES, LR, N_TRAIN, N_VAL, N_TEST,
+EVAL_EVERY.
 """
 
 const OPTIONS = Dict(
     "-i" => "INSTANCE", "--instance" => "INSTANCE",
+    "--test-instance" => "TEST_INSTANCE",
     "-a" => "AGENTS", "--agents" => "AGENTS",
     "-e" => "NB_EPOCHS", "--epochs" => "NB_EPOCHS",
     "--eps" => "EPS",
@@ -107,7 +122,8 @@ const EVAL_EVERY = parse(Int, get(ENV, "EVAL_EVERY", "5"))
 
 function make_results_dir(tag)
     stamp = Dates.format(now(), "yyyy-mm-dd_HHMMSS")
-    name = isempty(tag) ? "$(stamp)_$(INSTANCE)" : "$(stamp)_$(INSTANCE)_$(tag)"
+    label = CROSS_MAP ? "$(INSTANCE)_to_$(maps_label(TEST_MAPS))" : INSTANCE
+    name = isempty(tag) ? "$(stamp)_$(label)" : "$(stamp)_$(label)_$(tag)"
     dir = normpath(joinpath(@__DIR__, "..", "results", name))
     mkpath(joinpath(dir, "plots"))
     mkpath(joinpath(dir, "plots", "solutions"))
@@ -146,8 +162,10 @@ println("\n=== résultats dans : $RESULTS ===\n")
 
 const CONFIG = [
     "date" => string(now()),
-    "instance" => INSTANCE,
-    "agents" => string(collect(AGENT_COUNTS)),
+    "cartes_train" => join(["$m$(c)" for (m, c) in TRAIN_MAPS], " "),
+    "cartes_test" => join(["$m$(c)" for (m, c) in TEST_MAPS], " "),
+    "generalisation" => CROSS_MAP,
+    "agents_defaut" => string(collect(AGENT_COUNTS)),
     "type_ids_train" => string(TRAIN_IDS),
     "type_ids_val" => string(VAL_IDS),
     "type_ids_test" => string(TEST_IDS),
@@ -300,10 +318,17 @@ end
 logln("\n--- données ---")
 train_ctx = build_contexts(make_scens(TRAIN_IDS))
 val_ctx = build_contexts(make_scens(VAL_IDS))
-test_ctx = build_contexts(make_scens(TEST_IDS))
+test_ctx = build_contexts(make_scens(TEST_IDS, TEST_MAPS))
 train, val, test = flatten(train_ctx), flatten(val_ctx), flatten(test_ctx)
-lay = train_ctx[1].layout
-logln("  carte $INSTANCE : V=$(lay.V), E=$(lay.E), T=$(lay.T), |θ|=$(lay.n)")
+for (label, ctxs) in ("train" => train_ctx, "test" => test_ctx)
+    seen = String[]
+    for ctx in ctxs
+        ctx.scen.instance in seen && continue
+        push!(seen, ctx.scen.instance)
+        l = ctx.layout
+        logln("  [$label] $(rpad(ctx.scen.instance, 16)) V=$(l.V) E=$(l.E) T=$(l.T) |θ|=$(l.n)")
+    end
+end
 logln("  instances train/val/test : $(length(train_ctx)) / $(length(val_ctx)) / $(length(test_ctx))")
 logln("  agents   train/val/test : $(length(train.x)) / $(length(val.x)) / $(length(test.x))")
 logln("  attentes cibles en test : $(sum(sum(wait_block(y, i)) for (y, i) in zip(test.y, test.instances)) |> Int)")
@@ -389,7 +414,7 @@ summary = DataFrame(;
     gap_median_pct=Float64[], gap_max_pct=Float64[], conflits=Int[], attentes=Int[],
 )
 per_instance = DataFrame(;
-    methode=String[], type_id=Int[], agents=Int[], gap_pct=Float64[],
+    methode=String[], carte=String[], type_id=Int[], agents=Int[], gap_pct=Float64[],
     faisable=Bool[], conflits=Int[], attentes=Int[], attentes_optimal=Int[],
 )
 for (label, model) in models
@@ -402,7 +427,8 @@ for (label, model) in models
     ))
     for (ctx, r) in zip(test_ctx, rows)
         push!(per_instance, (
-            "DFL $label", ctx.scen.type_id, length(ctx.mapf.departures), 100 * r.gap,
+            "DFL $label", ctx.scen.instance, ctx.scen.type_id,
+            length(ctx.mapf.departures), 100 * r.gap,
             r.feasible, r.conflicts, r.waits, r.ref_waits,
         ))
     end
@@ -415,7 +441,8 @@ let gaps = getfield.(coop_rows, :gap)
     ))
     for (ctx, r) in zip(test_ctx, coop_rows)
         push!(per_instance, (
-            "Cooperative A*", ctx.scen.type_id, length(ctx.mapf.departures), 100 * r.gap,
+            "Cooperative A*", ctx.scen.instance, ctx.scen.type_id,
+            length(ctx.mapf.departures), 100 * r.gap,
             r.feasible, r.conflicts, r.waits,
             sum(nb_waits.(Solution(ctx.scen).paths)),
         ))
@@ -439,7 +466,7 @@ end
 
 plt = plot(;
     xlabel="epoch", ylabel="Fenchel-Young loss",
-    title="$INSTANCE — $(first(AGENT_COUNTS))-$(last(AGENT_COUNTS)) agents",
+    title="Entraînement : $INSTANCE",
 )
 for (label, res) in results
     plot!(plt, 0:NB_EPOCHS, res.train_losses; label="$label — train", linewidth=2)
@@ -449,7 +476,7 @@ saveplot(plt, "losses.png")
 
 evo = plot(;
     xlabel="epoch", ylabel="gap de test vs optimal (%)",
-    title="Évolution du gap de test — $INSTANCE",
+    title="Gap de test — $(CROSS_MAP ? maps_label(TEST_MAPS) : INSTANCE)",
 )
 for (label, _) in models
     sub = dropmissing(metrics[metrics.model .== label, :], :test_gap_mean)
@@ -460,7 +487,7 @@ saveplot(evo, "gap_evolution.png")
 
 recall = plot(;
     xlabel="epoch", ylabel="rappel des attentes en test (%)",
-    title="Attentes retrouvées au bon (u,t) — $INSTANCE",
+    title="Attentes retrouvées au bon (u,t) — $(CROSS_MAP ? maps_label(TEST_MAPS) : INSTANCE)",
 )
 for (label, _) in models
     sub = dropmissing(metrics[metrics.model .== label, :], :test_wait_recall)
@@ -471,11 +498,15 @@ saveplot(recall, "wait_recall_evolution.png")
 gap_boxplot(series, joinpath(RESULTS, "plots", "gaps_boxplot.png");
             title="Gap vs optimal — test ($(length(test_ctx)) instances)")
 
-gi = grid_info(INSTANCE)
-theta_figures(results["temporel"].best_model, test_ctx[1], gi)
+theta_figures(results["temporel"].best_model, test_ctx[1], grid_info(test_ctx[1].scen.instance))
 
 # Quelques instances de test : occupation, attentes, coût par agent.
-for ctx in test_ctx[1:min(3, length(test_ctx))]
+# Une figure par carte de test, sur sa première instance.
+shown = String[]
+for ctx in test_ctx
+    ctx.scen.instance in shown && continue
+    push!(shown, ctx.scen.instance)
+    gi = grid_info(ctx.scen.instance)
     mapf = ctx.mapf
     A = length(mapf.departures)
     order = randperm(MersenneTwister(0), A)
@@ -483,8 +514,8 @@ for ctx in test_ctx[1:min(3, length(test_ctx))]
     sol_dfl = prioritized_planning(mapf, θs, ctx.layout, order)
     price = nv(mapf.graph) * maximum(mapf.graph.weights)
     sol_coop = cooperative_astar(mapf, order; conflict_price=price)
-    name = "$(ctx.scen.scen_type)-$(ctx.scen.type_id)_$(A)agents"
-    ttl = "$INSTANCE $(ctx.scen.scen_type)-$(ctx.scen.type_id), $A agents"
+    name = "$(ctx.scen.instance)_$(ctx.scen.scen_type)-$(ctx.scen.type_id)_$(A)agents"
+    ttl = "$(ctx.scen.instance) $(ctx.scen.scen_type)-$(ctx.scen.type_id), $A agents"
     comparison_figure(
         gi, (visit_counts(sol_dfl, ctx.layout.V), visit_counts(sol_coop, ctx.layout.V)),
         ctx.layout.V, ("DFL", "Cooperative A*"), "$(name)_occupation.png";

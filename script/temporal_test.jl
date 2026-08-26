@@ -10,7 +10,7 @@ include(joinpath(@__DIR__, "temporal_diagnostics.jl"))
 
 train_ctx = build_contexts(make_scens(TRAIN_IDS))
 val_ctx = build_contexts(make_scens(VAL_IDS))
-test_ctx = build_contexts(make_scens(TEST_IDS))
+test_ctx = build_contexts(make_scens(TEST_IDS, TEST_MAPS))
 train, val, test = flatten(train_ctx), flatten(val_ctx), flatten(test_ctx)
 datasets = ("train" => train, "val" => val, "test" => test)
 

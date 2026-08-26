@@ -85,8 +85,8 @@ include(joinpath(@__DIR__, "..", "src", "Features.jl"))
 # ATTENTION mémoire : x_wait fait V·T·10 flottants par agent, soit 0.03 Mio sur
 # empty-8-8 mais 4 Mio sur maze-32-32-4 (V=790, T=132). Sur les grandes cartes
 # il faut réduire N_TRAIN et le nombre de densités.
-const INSTANCE = get(ENV, "INSTANCE", "empty-8-8")
-
+# --- tailles d'instance -------------------------------------------------------
+#
 # Nombres d'agents : liste, intervalle, ou mélange des deux séparé par des
 # virgules. Toutes ces formes sont acceptées :
 #
@@ -117,13 +117,65 @@ function parse_counts(spec::AbstractString)
     return sort(unique(out))
 end
 
+# --- cartes ------------------------------------------------------------------
+#
+# Une « spécification de cartes » associe à chaque carte les tailles d'instance
+# à en tirer, parce que les bandes de faisabilité diffèrent beaucoup d'une carte
+# à l'autre (≤22 agents sur empty-8-8, ≤60 sur empty-16-16, ≤30 sur maze-32-32-4).
+#
+#   maze-32-32-4                              une carte, tailles de AGENTS
+#   room-32-32-4,random-32-32-10              deux cartes, tailles de AGENTS
+#   empty-16-16@40-60:10+room-32-32-4@20-30:5 tailles propres à chaque carte
+#
+# Le séparateur de cartes est `+` dès qu'on utilise `@` ; la virgule reste
+# acceptée dans le cas simple, où elle ne peut pas être confondue avec la
+# virgule d'une liste de tailles.
+const MapSpec = Pair{String,Vector{Int}}
+
+function parse_maps(spec::AbstractString, default_counts)
+    entries = if occursin('+', spec)
+        split(spec, '+')
+    elseif occursin('@', spec)
+        [spec]
+    else
+        split(spec, ',')
+    end
+    out = MapSpec[]
+    for entry in entries
+        entry = strip(entry)
+        isempty(entry) && continue
+        if occursin('@', entry)
+            name, counts = split(entry, '@'; limit=2)
+            push!(out, String(strip(name)) => parse_counts(counts))
+        else
+            push!(out, String(entry) => collect(default_counts))
+        end
+    end
+    isempty(out) && error("spécification de cartes vide : \"$spec\"")
+    return out
+end
+
 const AGENT_COUNTS = parse_counts(get(ENV, "AGENTS", "20:30"))
 const N_TRAIN = parse(Int, get(ENV, "N_TRAIN", "18"))
 const N_VAL = parse(Int, get(ENV, "N_VAL", "3"))
 const N_TEST = parse(Int, get(ENV, "N_TEST", "4"))
+const TRAIN_MAPS = parse_maps(get(ENV, "INSTANCE", "empty-8-8"), AGENT_COUNTS)
+const TEST_MAPS = if haskey(ENV, "TEST_INSTANCE")
+    parse_maps(ENV["TEST_INSTANCE"], AGENT_COUNTS)
+else
+    TRAIN_MAPS
+end
+# Test sur d'autres cartes que l'entraînement : c'est l'expérience de
+# généralisation. Aucune fuite n'est alors possible, donc on prend les premiers
+# type_ids de la carte de test au lieu de continuer la numérotation.
+const CROSS_MAP = TEST_MAPS != TRAIN_MAPS
+
+maps_label(maps) = join(first.(maps), "+")
+const INSTANCE = maps_label(TRAIN_MAPS)
+
 const TRAIN_IDS = 1:N_TRAIN
 const VAL_IDS = (N_TRAIN + 1):(N_TRAIN + N_VAL)
-const TEST_IDS = (N_TRAIN + N_VAL + 1):(N_TRAIN + N_VAL + N_TEST)
+const TEST_IDS = CROSS_MAP ? (1:N_TEST) : ((N_TRAIN + N_VAL + 1):(N_TRAIN + N_VAL + N_TEST))
 const HORIZON_FACTOR = 1.5      # makespan/max_dist mesuré : moyenne 1.07, max 1.38
 const HORIZON_SLACK = 1
 const EDGE_SHIFT = 0.0          # ablation : décalage constant ajouté à tous les arcs
@@ -289,9 +341,13 @@ end
 
 # Le découpage se fait par type_id, jamais par instance : les instances d'un
 # même type_id partagent leurs agents, un split aléatoire fuiterait.
-make_scens(ids, counts=AGENT_COUNTS; instance=INSTANCE, scen_type="even") = vec([
-    BenchmarkScenario(; instance, scen_type, type_id=id, agents=a) for id in ids, a in counts
-])
+function make_scens(ids, maps=TRAIN_MAPS; scen_type="even")
+    out = BenchmarkScenario[]
+    for (name, counts) in maps, id in ids, a in counts
+        push!(out, BenchmarkScenario(; instance=name, scen_type, type_id=id, agents=a))
+    end
+    return out
+end
 
 # Contexte complet d'une instance : un seul MAPF, un seul Dijkstra par agent,
 # un seul T et un seul layout partagés par les features, les cibles et les
