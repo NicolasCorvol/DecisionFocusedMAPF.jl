@@ -162,14 +162,31 @@ Concrètement, crée un lien symbolique `<cache DataDeps>/mapf-sol-<instance>`
 pointant vers notre dossier local.
 """
 function link_to_datadeps(instance::AbstractString="empty-8-8")
-    # `datadep"mapf-map"` est déjà téléchargé : on s'en sert pour retrouver la
-    # racine du cache sans déclencher de téléchargement.
-    datadeps_root = dirname(datadep"mapf-map")
-    link = joinpath(datadeps_root, "mapf-sol-$instance")
-    ispath(link) && rm(link; recursive=true)
+    root = datadeps_root()
+    isnothing(root) && (root = dirname(datadep"mapf-map"))
+    link = joinpath(root, "mapf-sol-$instance")
+    # `ispath` est faux sur un lien symbolique cassé, d'où le `islink`. Le
+    # `force` couvre aussi le vrai dossier laissé par un téléchargement raté.
+    (islink(link) || ispath(link)) && rm(link; recursive=true, force=true)
     symlink(instance_dir(instance), link; dir_target=true)
     register_solution_datadep(instance)
     return link
+end
+
+"""
+    datadeps_root()
+
+Racine du cache DataDeps, trouvée sans rien déclencher : on cherche le dossier
+qui contient déjà `mapf-map`. Renvoie `nothing` si aucun ne convient.
+
+Passer par `datadep"mapf-map"` déclencherait un téléchargement si la carte
+n'était pas là, ce qu'on ne veut pas faire depuis un `__init__`.
+"""
+function datadeps_root()
+    for dir in DataDeps.standard_loadpath
+        isdir(joinpath(dir, "mapf-map")) && return dir
+    end
+    return nothing
 end
 
 """
@@ -189,7 +206,16 @@ Ne fait rien si le nom est déjà enregistré (cas des cartes de la liste en dur
 """
 function register_solution_datadep(instance::AbstractString)
     name = "mapf-sol-$instance"
-    haskey(DataDeps.registry, name) && return name
+    # On ÉCRASE systématiquement l'entrée éventuelle de MultiAgentPathFinding.
+    # Pour les cartes de sa liste en dur (src/init.jl, dont maze-32-32-4,
+    # room-32-32-4, random-32-32-20), elle pointe vers
+    # tracker-legacy.pathfinding.ai qui ne répond plus : il renvoie 157 octets
+    # d'erreur au lieu du zip, `unpack` échoue, et DataDeps repose sa question
+    # de téléchargement en boucle. Un ManualDataDep ne télécharge rien et se
+    # contente de résoudre vers les données locales.
+    #
+    # Le `delete!` évite l'avertissement « Over-writing registration ».
+    haskey(DataDeps.registry, name) && delete!(DataDeps.registry, name)
     register(
         ManualDataDep(
             name,
@@ -197,6 +223,9 @@ function register_solution_datadep(instance::AbstractString)
             Meilleures solutions connues pour la carte $instance, importées
             depuis le tracker par `import_solutions("$instance")` et rangées
             dans `instances/$instance/`.
+
+            Si ce message apparaît, relancer :
+                julia --project=. script/import_benchmark.jl $instance
             """,
         ),
     )
@@ -211,12 +240,23 @@ Enregistre auprès de DataDeps toutes les cartes déjà importées dans
 fonctionne dans une nouvelle session sans avoir à relancer l'import.
 """
 function register_imported_solutions()
-    root = joinpath(pkgdir(DecisionFocusedMAPF), "instances")
-    isdir(root) || return String[]
+    local_root = joinpath(pkgdir(DecisionFocusedMAPF), "instances")
+    isdir(local_root) || return String[]
+    cache = datadeps_root()
     names = String[]
-    for instance in readdir(root)
-        isdir(joinpath(root, instance)) || continue
-        push!(names, register_solution_datadep(instance))
+    for instance in readdir(local_root)
+        isdir(joinpath(local_root, instance)) || continue
+        register_solution_datadep(instance)
+        # Répare le lien symbolique s'il manque, s'il est cassé, ou s'il a été
+        # remplacé par un dossier issu d'un téléchargement raté.
+        if !isnothing(cache)
+            link = joinpath(cache, "mapf-sol-$instance")
+            if !islink(link) || !isdir(link)
+                (islink(link) || ispath(link)) && rm(link; recursive=true, force=true)
+                symlink(joinpath(local_root, instance), link; dir_target=true)
+            end
+        end
+        push!(names, instance)
     end
     return names
 end
