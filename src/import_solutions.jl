@@ -168,5 +168,55 @@ function link_to_datadeps(instance::AbstractString="empty-8-8")
     link = joinpath(datadeps_root, "mapf-sol-$instance")
     ispath(link) && rm(link; recursive=true)
     symlink(instance_dir(instance), link; dir_target=true)
+    register_solution_datadep(instance)
     return link
+end
+
+"""
+    register_solution_datadep(instance)
+
+Déclare auprès de DataDeps le dépôt `mapf-sol-<instance>` correspondant aux
+solutions importées localement.
+
+MultiAgentPathFinding n'enregistre un `mapf-sol-<carte>` que pour une liste de
+cartes écrite en dur dans son `src/init.jl`, et pointant vers un serveur qui
+n'existe plus. Pour toute autre carte, `@datadep_str` lève un `KeyError` avant
+même de regarder le lien symbolique créé par [`link_to_datadeps`](@ref). On
+enregistre donc un `ManualDataDep`, qui ne télécharge rien et se contente de
+résoudre vers les données déjà présentes.
+
+Ne fait rien si le nom est déjà enregistré (cas des cartes de la liste en dur).
+"""
+function register_solution_datadep(instance::AbstractString)
+    name = "mapf-sol-$instance"
+    haskey(DataDeps.registry, name) && return name
+    register(
+        ManualDataDep(
+            name,
+            """
+            Meilleures solutions connues pour la carte $instance, importées
+            depuis le tracker par `import_solutions("$instance")` et rangées
+            dans `instances/$instance/`.
+            """,
+        ),
+    )
+    return name
+end
+
+"""
+    register_imported_solutions()
+
+Enregistre auprès de DataDeps toutes les cartes déjà importées dans
+`instances/`. Appelée au chargement du module, pour que `Solution(scen)`
+fonctionne dans une nouvelle session sans avoir à relancer l'import.
+"""
+function register_imported_solutions()
+    root = joinpath(pkgdir(DecisionFocusedMAPF), "instances")
+    isdir(root) || return String[]
+    names = String[]
+    for instance in readdir(root)
+        isdir(joinpath(root, instance)) || continue
+        push!(names, register_solution_datadep(instance))
+    end
+    return names
 end

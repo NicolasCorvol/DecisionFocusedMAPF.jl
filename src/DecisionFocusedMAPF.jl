@@ -13,10 +13,13 @@ using HTTP
 using JSON
 using CSV
 using DataFrames
-using DataDeps: @datadep_str
+using DataDeps: DataDeps, @datadep_str, register, ManualDataDep
 
 include("import_solutions.jl")
 
 export import_solutions, link_to_datadeps, instance_dir
+export register_solution_datadep, register_imported_solutions
+
+__init__() = (register_imported_solutions(); nothing)
 
 end
